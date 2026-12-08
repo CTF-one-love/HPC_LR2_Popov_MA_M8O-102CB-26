@@ -1,0 +1,3 @@
+mpi4py>=4.1.1,<5
+matplotlib>=3.10,<4
+networkx>=3.5,<4
