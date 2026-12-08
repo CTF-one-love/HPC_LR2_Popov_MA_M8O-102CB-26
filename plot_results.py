@@ -18,7 +18,7 @@ def load(path: Path) -> list[dict]:
         rows = list(csv.DictReader(handle))
     for row in rows:
         for k, v in row.items():
-            if k not in ("suite", "graph", "mode") and v != "":
+            if k not in ("suite", "graph", "mode", "digest") and v != "":
                 row[k] = float(v)
     return rows
 
@@ -148,13 +148,60 @@ def iteration_chart(rows, output, labels):
          "Количество итераций синхронной релаксации")
 
 
+def size_chart(rows, output, labels, name, xfield, metric, ylabel, title,
+               *, processes=None, ideal=None, errors=False, log_y=False):
+    """Plot varying graph size for fixed process counts."""
+    rows = [r for r in rows if r.get(metric, "") != "" and
+            (processes is None or (r["mode"], int(r["p"])) in processes)]
+    if not rows:
+        return
+    fig, ax = plt.subplots(figsize=(9, 5.2))
+    for i, ((mode, p), group) in enumerate(grouped(rows, ("mode", "p")).items()):
+        group.sort(key=lambda r: r[xfield])
+        x = [r[xfield] for r in group]
+        y = [r[metric] for r in group]
+        label = "Последовательный" if mode == "serial" else f"MPI, p={int(p)}"
+        if errors:
+            yerr = [[v-r["min_s"] for v,r in zip(y,group)],
+                    [r["max_s"]-v for v,r in zip(y,group)]]
+            ax.errorbar(x, y, yerr=yerr, marker=MARKERS[i % len(MARKERS)],
+                        capsize=3, label=label)
+        else:
+            ax.plot(x, y, marker=MARKERS[i % len(MARKERS)], label=label)
+        annotate(ax, x, y, labels, i, "min" if errors else "max")
+        if ideal == "speed" and mode == "mpi":
+            ax.axhline(p, linestyle="--", label=f"Идеальное S={int(p)}")
+    if ideal == "efficiency":
+        ax.axhline(100, linestyle="--", label="Идеальная E=100%")
+    ax.set_xscale("log")
+    if log_y:
+        ax.set_yscale("log")
+    ax.set_xticks(sorted({r[xfield] for r in rows}))
+    ax.xaxis.set_major_formatter(ScalarFormatter())
+    ax.tick_params(axis="x", labelrotation=25)
+    save(fig, ax, output, name,
+         "Число вершин, n (лог. шкала)" if xfield == "n" else "Число рёбер, m (лог. шкала)",
+         ylabel, title)
+
+
+def load_suites(paths):
+    """Later inputs replace whole suites; never pool repetitions implicitly."""
+    selected = {}
+    for path in paths:
+        for (suite,), rows in grouped(load(path), ("suite",)).items():
+            if suite in selected:
+                print(f"Suite {suite}: using {path} instead of previous input")
+            selected[suite] = rows
+    return [row for rows in selected.values() for row in rows]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", type=Path, default=Path("results/summary.csv"))
+    parser.add_argument("--input", type=Path, nargs="+", default=[Path("results/summary.csv")])
     parser.add_argument("--output", type=Path, default=Path("results/plots"))
     parser.add_argument("--labels", choices=("key", "all", "none"), default="key")
     args = parser.parse_args()
-    rows = load(args.input)
+    rows = load_suites(args.input)
     args.output.mkdir(parents=True, exist_ok=True)
     strong = [r for r in rows if r["suite"] == "strong" and r["mode"] == "mpi"]
     topology = [r for r in rows if r["suite"] == "iterations"]
@@ -172,6 +219,30 @@ def main():
     line_chart([r for r in topology if r["mode"] == "mpi"], args.output, args.labels,
                "08_iteration_time", "iteration_s", "Время итерации, с", "Влияние топологии на время итерации", extrema="min")
     iteration_chart(topology, args.output, args.labels)
+    density = [r for r in rows if r["suite"] == "density"]
+    scale = [r for r in rows if r["suite"] == "scale"]
+    chain = [r for r in rows if r["suite"] == "chain"]
+    size_chart(density, args.output, args.labels, "11_serial_vs_mpi1", "m", "median_s",
+               "Время T, с (лог. шкала)", "Последовательный алгоритм и MPI на одном процессе",
+               processes={("serial", 1), ("mpi", 1)}, errors=True, log_y=True)
+    size_chart(density, args.output, args.labels, "12_speedup_by_edges", "m", "mpi_speedup",
+               "Ускорение относительно MPI p=1", "Влияние числа рёбер при p=4",
+               processes={("mpi", 4)}, ideal="speed")
+    size_chart(scale, args.output, args.labels, "13_time_by_vertices", "n", "median_s",
+               "Время T, с (лог. шкала)", "Размер графа при постоянном m/n",
+               errors=True, log_y=True)
+    size_chart(scale, args.output, args.labels, "14_speedup_by_vertices", "n", "mpi_speedup",
+               "Ускорение относительно MPI p=1", "Ускорение при увеличении графа",
+               processes={("mpi", 4), ("mpi", 8)}, ideal="speed")
+    size_chart(scale, args.output, args.labels, "15_efficiency_by_vertices", "n", "mpi_efficiency_pct",
+               "Эффективность E, %", "Эффективность при увеличении графа",
+               processes={("mpi", 4), ("mpi", 8)}, ideal="efficiency")
+    size_chart(chain, args.output, args.labels, "16_chain_scaling", "n", "median_s",
+               "Время T, с (лог. шкала)", "Масштабирование цепочки: K=n−1",
+               errors=True, log_y=True)
+    line_chart([r for r in strong if r.get("cv_pct", "") != ""], args.output, args.labels,
+               "17_variability", "cv_pct", "Коэффициент вариации CV, %",
+               "Разброс повторных измерений (выборочное стандартное отклонение)", extrema="max")
     print(f"Charts: {args.output}")
 
 

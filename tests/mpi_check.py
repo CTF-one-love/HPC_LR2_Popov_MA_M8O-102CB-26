@@ -14,7 +14,10 @@ def main() -> None:
               from_edges(1, []), from_edges(1, [(0, 0, -1)]), from_edges(5, []),
               from_edges(3, [(2, 1, -5)], 2), from_edges(3, [(0, 1, 8), (0, 1, -3)]),
               generate(25, 103), generate(20, 19, kind="chain"),
-              generate(20, 60, kind="banded")] if rank == 0 else None)
+              generate(20, 60, kind="banded"),
+              generate(100, 2000, seed=123),
+              generate(250, 249, kind="chain"),
+              generate(8, 56, seed=2026)] if rank == 0 else None)
     count = comm.bcast(len(cases) if rank == 0 else None, root=0)
     for i in range(count):
         graph = cases[i] if rank == 0 else None

@@ -4,7 +4,7 @@ import argparse
 import json
 from time import perf_counter
 
-from graph import INF, example, generate, reference_distances
+from graph import INF, example, generate, reference_distances, triples
 from shortest_paths import PHASES, bellman_ford
 
 
@@ -41,6 +41,7 @@ def main() -> None:
                  else generate(args.vertices, args.edges, args.seed, args.graph))
         expected, expected_cycle = reference_distances(graph)
         digest = graph.digest()
+        negative_edges = sum(w < 0 for _, _, w in triples(graph.edges))
     for repeat in range(1, args.repeats + 1):
         if mpi:
             comm.Barrier()
@@ -64,6 +65,7 @@ def main() -> None:
                   and (expected_cycle or result.distances == expected))
             row = {"mode": args.mode, "graph": args.graph, "n": graph.n, "m": graph.m,
                    "p": p, "seed": args.seed, "digest": digest, "repeat": repeat,
+                   "negative_edges": negative_edges,
                    "iterations": result.iterations, "negative_cycle": int(result.negative_cycle),
                    "ok": int(ok), "critical_rank": timing["rank"], "time_s": timing["time_s"],
                    **{f"{phase}_s": timing[phase] for phase in PHASES}}
